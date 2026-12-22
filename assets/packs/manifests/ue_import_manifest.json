@@ -1,0 +1,11 @@
+{
+  "mod_name": "SatisfactoryForge",
+  "mount_point": "/SatisfactoryForge",
+  "shared_macro_texture": "/SatisfactoryForge/Textures/Common/T_SF_MacroVariation_Linear",
+  "textures": [],
+  "materials": [],
+  "material_instances": [],
+  "icons": [],
+  "static_meshes": [],
+  "skeletal_meshes": []
+}

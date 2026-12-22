@@ -1,0 +1,21 @@
+# Build & packaging outputs
+build/
+dist/
+.venv/
+__pycache__/
+*.pyc
+*.blend1
+*.blend2
+
+# UE5 generated intermediate/saved artifacts inside plugin
+SatisfactoryForge/Binaries/
+SatisfactoryForge/Intermediate/
+SatisfactoryForge/Saved/
+
+# Local symlinks / temp AI outputs
+tools/reference/sml
+pipeline/ai_refinement/temp/
+SatisfactoryForge/Resources/WebApp/
+SatisfactoryForge/Intermediate/
+SatisfactoryForge/Saved/
+SatisfactoryForge/Binaries/

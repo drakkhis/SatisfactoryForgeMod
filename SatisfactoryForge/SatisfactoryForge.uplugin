@@ -1,0 +1,35 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"SemVersion": "0.1.0",
+	"GameVersion": ">=520140",
+	"FriendlyName": "Satisfactory Forge",
+	"Description": "In-game Codex Factory Planner, HiGHS Flow Simulator, Auto-Expand Wizard, and Schematic Layout Planner with live modpack & To-Do List integration (Client-Only).",
+	"Category": "Modding",
+	"CreatedBy": "Drakkhis",
+	"CreatedByURL": "https://github.com/drakkhis/Satisfactory-Forge",
+	"DocsURL": "https://drakkhis.github.io/Satisfactory-Forge/",
+	"MarketplaceURL": "",
+	"SupportURL": "https://github.com/drakkhis/Satisfactory-Forge/issues",
+	"CanContainContent": false,
+	"IsBetaVersion": true,
+	"IsExperimentalVersion": false,
+	"Installed": false,
+	"RequiredOnRemote": false,
+	"RemoteVersionRange": "*",
+	"Modules": [
+		{
+			"Name": "SatisfactoryForge",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "SML",
+			"Enabled": true,
+			"SemVersion": "^3.12.1"
+		}
+	]
+}
