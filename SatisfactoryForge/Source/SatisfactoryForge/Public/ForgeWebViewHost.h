@@ -51,6 +51,9 @@ private:
 	bool bUsePopupHost = false;
 	bool bCurrentlyVisible = false;
 	bool bLoggedBoundsOnce = false;
+	bool bForcedCursorVisible = false;
+	bool bCursorWasHiddenByGame = false;
+	bool bLoggedCursorOnce = false;
 	FIntRect LastClientBounds = FIntRect(0, 0, 0, 0);
 #endif
 };

@@ -147,6 +147,8 @@ public:
 						SAssignNew(ViewportBox, SBox)
 						.HAlign(HAlign_Fill)
 						.VAlign(VAlign_Fill)
+						.Visibility(EVisibility::Visible)
+						.Cursor(EMouseCursor::Default)
 						[
 							SNew(SBox)
 							.HAlign(HAlign_Center)

@@ -158,6 +158,11 @@ LRESULT CALLBACK ForgePopupWndProc(HWND Hwnd, UINT Msg, WPARAM WParam, LPARAM LP
 		ShowWindow(Hwnd, SW_HIDE);
 		return 0;
 	}
+	if (Msg == WM_SETCURSOR && LOWORD(LParam) == HTCLIENT)
+	{
+		SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+		return 1;
+	}
 	return DefWindowProcW(Hwnd, Msg, WParam, LParam);
 }
 
@@ -540,12 +545,71 @@ void FForgeWebViewHost::UpdateLayout(bool bVisible, const FVector2D& ScreenTopLe
 		}
 		Ctrl->put_IsVisible(1);
 	}
+
+	// Satisfactory hides the native Win32 cursor (ShowCursor < 0) while drawing its own Slate software cursor.
+	// Slate's software cursor cannot render on top of the native WebView2 HWND, so temporarily ensure the OS
+	// cursor is visible whenever the pointer is inside the WebView2 screen rect, and restore it when leaving.
+	POINT CursorPt{};
+	const bool bCursorInWebView = GetCursorPos(&CursorPt) != 0 &&
+		CursorPt.x >= FMath::RoundToInt(ScreenTopLeft.X) &&
+		CursorPt.x <= FMath::RoundToInt(ScreenBottomRight.X) &&
+		CursorPt.y >= FMath::RoundToInt(ScreenTopLeft.Y) &&
+		CursorPt.y <= FMath::RoundToInt(ScreenBottomRight.Y);
+
+	if (bCursorInWebView)
+	{
+		int32 DisplayCount = ShowCursor(1);
+		if (!bLoggedCursorOnce)
+		{
+			bLoggedCursorOnce = true;
+			UE_LOG(
+				LogSatisfactoryForge,
+				Log,
+				TEXT("WebView2 cursor entered: pre-count=%d hCursor=%p"),
+				DisplayCount - 1,
+				GetCursor()
+			);
+		}
+		if (DisplayCount <= 0)
+		{
+			bCursorWasHiddenByGame = true;
+			while (DisplayCount < 0)
+			{
+				DisplayCount = ShowCursor(1);
+			}
+		}
+		else
+		{
+			ShowCursor(0);
+		}
+		if (GetCursor() == nullptr)
+		{
+			SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+		}
+		bForcedCursorVisible = true;
+	}
+	else if (bForcedCursorVisible)
+	{
+		if (bCursorWasHiddenByGame)
+		{
+			while (ShowCursor(0) >= 0) {}
+		}
+		bForcedCursorVisible = false;
+	}
 }
 
 void FForgeWebViewHost::Hide()
 {
 	const bool bWasVisible = bCurrentlyVisible;
 	bCurrentlyVisible = false;
+	if (bForcedCursorVisible)
+	{
+		if (bCursorWasHiddenByGame)
+		{
+			while (ShowCursor(0) >= 0) {}
+		}
+		bForcedCursorVisible = false;
+	}
 	if (auto* Ctrl = static_cast<ICoreWebView2Controller*>(ControllerPtr))
 	{
 		Ctrl->put_IsVisible(0);
@@ -602,6 +666,9 @@ void FForgeWebViewHost::Shutdown()
 	PopupHostHwnd = nullptr;
 	bUsePopupHost = false;
 	bLoggedBoundsOnce = false;
+	bForcedCursorVisible = false;
+	bCursorWasHiddenByGame = false;
+	bLoggedCursorOnce = false;
 	if (LoaderDllHandle)
 	{
 		FPlatformProcess::FreeDllHandle(LoaderDllHandle);
