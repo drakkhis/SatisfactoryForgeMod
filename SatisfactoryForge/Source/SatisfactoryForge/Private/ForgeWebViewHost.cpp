@@ -212,6 +212,29 @@ void FForgeWebViewHost::EnsureInitialized(const FString& InitialUrl)
 	Status = EForgeWebViewStatus::Initializing;
 	StatusDetail = TEXT("Starting embedded Edge WebView2…");
 
+	// Under Wine/Proton on Linux, Chromium's Win32 sandbox triggers crashes/blank screens unless
+	// --no-sandbox --disable-gpu-sandbox are passed. Detect Wine automatically so users don't
+	// need manual Steam Launch Options (leaves full Chromium sandbox untouched on native Windows).
+	if (HMODULE Ntdll = GetModuleHandleW(L"ntdll.dll"))
+	{
+		if (GetProcAddress(Ntdll, "wine_get_version") != nullptr)
+		{
+			wchar_t ExistingArgs[16] = {};
+			if (GetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", ExistingArgs, 16) == 0)
+			{
+				SetEnvironmentVariableW(
+					L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+					L"--no-sandbox --disable-gpu-sandbox"
+				);
+				UE_LOG(
+					LogSatisfactoryForge,
+					Log,
+					TEXT("Wine/Proton detected -> auto-configured WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--no-sandbox --disable-gpu-sandbox")
+				);
+			}
+		}
+	}
+
 	const FString UserDataDir = FPaths::ConvertRelativePathToFull(
 		FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SatisfactoryForge"), TEXT("WebView2Data"))
 	);
