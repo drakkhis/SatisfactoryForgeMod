@@ -7,13 +7,18 @@
 
 #if !UE_SERVER
 
+#include "Blueprint/WidgetTree.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
+#include "FGHUD.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Styling/CoreStyle.h"
+#include "UI/FGGameUI.h"
 #include "UI/FGInteractWidget.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
@@ -242,11 +247,31 @@ public:
 		SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
 
 		UFGInteractWidget* Codex = CodexWidget.Get();
-		const bool bVisible = IsValid(Codex) &&
-			Codex->IsInViewport() &&
-			Codex->GetVisibility() != ESlateVisibility::Collapsed &&
-			Codex->GetVisibility() != ESlateVisibility::Hidden;
+		bool bVisible = false;
+		if (IsValid(Codex))
+		{
+			bool bInInteractStack = false;
+			if (UWorld* World = Codex->GetWorld())
+			{
+				if (APlayerController* PC = World->GetFirstPlayerController())
+				{
+					if (AFGHUD* Hud = Cast<AFGHUD>(PC->GetHUD()))
+					{
+						if (UFGGameUI* GameUI = Hud->GetGameUI())
+						{
+							const TArray<UFGInteractWidget*> Stack = GameUI->GetInteractWidgetStack();
+							bInInteractStack = Stack.Contains(Codex);
+						}
+					}
+				}
+			}
 
+			// Note: Widget_Codex_Container is a child of BP_GameUI (NOT directly added via AddToViewport),
+			// so UUserWidget::IsInViewport() is always false! Use UFGGameUI's interact stack + IsVisible().
+			bVisible = bInInteractStack && Codex->IsVisible();
+		}
+
+		const bool bJustOpened = bVisible && !bCodexVisible;
 		bCodexVisible = bVisible;
 		if (!bCodexVisible)
 		{
@@ -258,8 +283,32 @@ public:
 			return;
 		}
 
-		// Map the live Codex widget geometry into our overlay's local Slate space
-		const FGeometry CodexGeo = Codex->GetCachedGeometry();
+		// Find the centered dark Codex window child (Widget_Window_DarkMode / SizeBox) rather than a full-screen wrapper
+		UWidget* TargetBoundsWidget = Codex;
+		if (Codex->WidgetTree)
+		{
+			UWidget* FoundWindow = nullptr;
+			Codex->WidgetTree->ForEachWidget([&FoundWindow](UWidget* Child)
+			{
+				if (!IsValid(Child) || FoundWindow)
+				{
+					return;
+				}
+				const FString Name = Child->GetName();
+				const FString ClsName = Child->GetClass() ? Child->GetClass()->GetName() : FString();
+				if (Name.Contains(TEXT("Window_DarkMode"), ESearchCase::IgnoreCase) ||
+					ClsName.Contains(TEXT("Widget_Window_DarkMode"), ESearchCase::IgnoreCase))
+				{
+					FoundWindow = Child;
+				}
+			});
+			if (FoundWindow && FoundWindow->GetCachedGeometry().GetAbsoluteSize().X > 200.f)
+			{
+				TargetBoundsWidget = FoundWindow;
+			}
+		}
+
+		const FGeometry CodexGeo = TargetBoundsWidget->GetCachedGeometry();
 		const FVector2D CodexAbsSize = CodexGeo.GetAbsoluteSize();
 		const FVector2D MyLocalSize = AllottedGeometry.GetLocalSize();
 
@@ -272,15 +321,37 @@ public:
 			const FVector2D LocalSize = LocalBottomRight - LocalTopLeft;
 			if (LocalSize.X > 100.f && LocalSize.Y > 100.f)
 			{
-				CodexLocalPos = LocalTopLeft;
-				CodexLocalSize = LocalSize;
+				// If TargetBoundsWidget is still full-screen, inset to Satisfactory's centered Codex proportions
+				if (MyLocalSize.X > 200.f && LocalSize.X > MyLocalSize.X * 0.95f && LocalSize.Y > MyLocalSize.Y * 0.95f)
+				{
+					CodexLocalSize = FVector2D(MyLocalSize.X * 0.74f, MyLocalSize.Y * 0.84f);
+					CodexLocalPos = (MyLocalSize - CodexLocalSize) * 0.5f;
+				}
+				else
+				{
+					CodexLocalPos = LocalTopLeft;
+					CodexLocalSize = LocalSize;
+				}
 			}
 		}
 		else if (MyLocalSize.X > 200.f && MyLocalSize.Y > 200.f)
 		{
-			// Sensible fallback rect matching Satisfactory's centered Codex window (~74% width, 84% height)
 			CodexLocalSize = FVector2D(MyLocalSize.X * 0.74f, MyLocalSize.Y * 0.84f);
 			CodexLocalPos = (MyLocalSize - CodexLocalSize) * 0.5f;
+		}
+
+		if (bJustOpened)
+		{
+			UE_LOG(
+				LogSatisfactoryForge,
+				Log,
+				TEXT("Codex opened -> Forge tab visible at (%.0f, %.0f) inside box %.0fx%.0f (source=%s)"),
+				CodexLocalPos.X,
+				CodexLocalPos.Y,
+				CodexLocalSize.X,
+				CodexLocalSize.Y,
+				*TargetBoundsWidget->GetName()
+			);
 		}
 
 		if (bIsOpen && ViewportBox.IsValid())
