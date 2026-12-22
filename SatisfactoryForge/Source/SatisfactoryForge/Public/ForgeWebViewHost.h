@@ -44,10 +44,13 @@ private:
 #if PLATFORM_WINDOWS && !UE_SERVER
 	void* LoaderDllHandle = nullptr;
 	void* ParentHwnd = nullptr;
+	void* PopupHostHwnd = nullptr;
 	void* EnvironmentPtr = nullptr;   // ICoreWebView2Environment*
 	void* ControllerPtr = nullptr;    // ICoreWebView2Controller*
 	void* WebViewPtr = nullptr;       // ICoreWebView2*
+	bool bUsePopupHost = false;
 	bool bCurrentlyVisible = false;
+	bool bLoggedBoundsOnce = false;
 	FIntRect LastClientBounds = FIntRect(0, 0, 0, 0);
 #endif
 };

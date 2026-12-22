@@ -151,6 +151,47 @@ HWND ResolveMainGameHwnd()
 	return static_cast<HWND>(TopWindow->GetNativeWindow()->GetOSWindowHandle());
 }
 
+LRESULT CALLBACK ForgePopupWndProc(HWND Hwnd, UINT Msg, WPARAM WParam, LPARAM LParam)
+{
+	if (Msg == WM_CLOSE)
+	{
+		ShowWindow(Hwnd, SW_HIDE);
+		return 0;
+	}
+	return DefWindowProcW(Hwnd, Msg, WParam, LParam);
+}
+
+HWND CreateOwnedPopupHostWindow(HWND OwnerHwnd)
+{
+	static constexpr wchar_t ClassName[] = L"SatisfactoryForgeWebViewHost";
+	static bool bClassRegistered = false;
+	HINSTANCE HInst = GetModuleHandleW(nullptr);
+	if (!bClassRegistered)
+	{
+		WNDCLASSEXW Wc{};
+		Wc.cbSize = sizeof(WNDCLASSEXW);
+		Wc.lpfnWndProc = ForgePopupWndProc;
+		Wc.hInstance = HInst;
+		Wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+		Wc.hbrBackground = CreateSolidBrush(RGB(18, 22, 28));
+		Wc.lpszClassName = ClassName;
+		RegisterClassExW(&Wc);
+		bClassRegistered = true;
+	}
+
+	return CreateWindowExW(
+		WS_EX_TOOLWINDOW,
+		ClassName,
+		L"Satisfactory Forge",
+		WS_POPUP | WS_CLIPCHILDREN,
+		0, 0, 800, 600,
+		OwnerHwnd,
+		nullptr,
+		HInst,
+		nullptr
+	);
+}
+
 } // namespace
 
 FForgeWebViewHost& FForgeWebViewHost::Get()
@@ -212,26 +253,49 @@ void FForgeWebViewHost::EnsureInitialized(const FString& InitialUrl)
 	Status = EForgeWebViewStatus::Initializing;
 	StatusDetail = TEXT("Starting embedded Edge WebView2…");
 
-	// Under Wine/Proton on Linux, Chromium's Win32 sandbox triggers crashes/blank screens unless
-	// --no-sandbox --disable-gpu-sandbox are passed. Detect Wine automatically so users don't
-	// need manual Steam Launch Options (leaves full Chromium sandbox untouched on native Windows).
+	// Under Wine/Proton on Linux:
+	// 1) Chromium's Win32 sandbox & DirectComposition/ANGLE GPU compositor fail or render blank
+	//    unless --no-sandbox --disable-gpu-sandbox --disable-gpu --disable-gpu-compositing are passed.
+	// 2) A WS_CHILD HWND inside the game's Vulkan/VKD3D-Proton swapchain gets overdrawn by Vulkan,
+	//    so we host WebView2 inside an owned borderless WS_POPUP window stacked right over the Codex.
+	// Native Windows keeps full GPU acceleration, Chromium sandbox, and direct WS_CHILD hosting.
+	bUsePopupHost = false;
 	if (HMODULE Ntdll = GetModuleHandleW(L"ntdll.dll"))
 	{
 		if (GetProcAddress(Ntdll, "wine_get_version") != nullptr)
 		{
+			bUsePopupHost = true;
 			wchar_t ExistingArgs[16] = {};
 			if (GetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", ExistingArgs, 16) == 0)
 			{
 				SetEnvironmentVariableW(
 					L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-					L"--no-sandbox --disable-gpu-sandbox"
+					L"--no-sandbox --disable-gpu-sandbox --disable-gpu --disable-gpu-compositing --disable-direct-composition"
 				);
 				UE_LOG(
 					LogSatisfactoryForge,
 					Log,
-					TEXT("Wine/Proton detected -> auto-configured WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--no-sandbox --disable-gpu-sandbox")
+					TEXT("Wine/Proton detected -> software WebView2 flags + owned WS_POPUP host enabled")
 				);
 			}
+		}
+	}
+
+	HWND ControllerHostHwnd = Hwnd;
+	if (bUsePopupHost)
+	{
+		if (!PopupHostHwnd || !IsWindow(static_cast<HWND>(PopupHostHwnd)))
+		{
+			PopupHostHwnd = CreateOwnedPopupHostWindow(Hwnd);
+		}
+		if (PopupHostHwnd)
+		{
+			ControllerHostHwnd = static_cast<HWND>(PopupHostHwnd);
+		}
+		else
+		{
+			UE_LOG(LogSatisfactoryForge, Warning, TEXT("Failed to create Wine WS_POPUP host window; falling back to game HWND."));
+			bUsePopupHost = false;
 		}
 	}
 
@@ -240,7 +304,7 @@ void FForgeWebViewHost::EnsureInitialized(const FString& InitialUrl)
 	);
 	IFileManager::Get().MakeDirectory(*UserDataDir, true);
 
-	auto* EnvHandler = new FEnvCompletedHandler([this, Hwnd](HRESULT Hr, ICoreWebView2Environment* Env) -> HRESULT
+	auto* EnvHandler = new FEnvCompletedHandler([this, ControllerHostHwnd](HRESULT Hr, ICoreWebView2Environment* Env) -> HRESULT
 	{
 		if (FAILED(Hr) || !Env)
 		{
@@ -311,11 +375,33 @@ void FForgeWebViewHost::EnsureInitialized(const FString& InitialUrl)
 				}
 			}
 
-			Ctrl->put_IsVisible(bCurrentlyVisible ? 1 : 0);
-			if (bCurrentlyVisible && LastClientBounds.Width() > 0 && LastClientBounds.Height() > 0)
+			if (bCurrentlyVisible && LastClientBounds.Width() > 4 && LastClientBounds.Height() > 4)
 			{
-				RECT R{ LastClientBounds.Min.X, LastClientBounds.Min.Y, LastClientBounds.Max.X, LastClientBounds.Max.Y };
-				Ctrl->put_Bounds(R);
+				if (bUsePopupHost && PopupHostHwnd && IsWindow(static_cast<HWND>(PopupHostHwnd)))
+				{
+					HWND Popup = static_cast<HWND>(PopupHostHwnd);
+					SetWindowPos(
+						Popup,
+						HWND_TOP,
+						LastClientBounds.Min.X,
+						LastClientBounds.Min.Y,
+						LastClientBounds.Width(),
+						LastClientBounds.Height(),
+						SWP_NOACTIVATE | SWP_SHOWWINDOW
+					);
+					RECT ClientR{ 0, 0, LastClientBounds.Width(), LastClientBounds.Height() };
+					Ctrl->put_Bounds(ClientR);
+				}
+				else
+				{
+					RECT R{ LastClientBounds.Min.X, LastClientBounds.Min.Y, LastClientBounds.Max.X, LastClientBounds.Max.Y };
+					Ctrl->put_Bounds(R);
+				}
+				Ctrl->put_IsVisible(1);
+			}
+			else
+			{
+				Ctrl->put_IsVisible(0);
 			}
 
 			Status = EForgeWebViewStatus::Ready;
@@ -324,7 +410,7 @@ void FForgeWebViewHost::EnsureInitialized(const FString& InitialUrl)
 			return S_OK;
 		});
 
-		Env->CreateCoreWebView2Controller(Hwnd, CtrlHandler);
+		Env->CreateCoreWebView2Controller(ControllerHostHwnd, CtrlHandler);
 		CtrlHandler->Release();
 		return S_OK;
 	});
@@ -343,53 +429,134 @@ void FForgeWebViewHost::EnsureInitialized(const FString& InitialUrl)
 
 void FForgeWebViewHost::UpdateLayout(bool bVisible, const FVector2D& ScreenTopLeft, const FVector2D& ScreenBottomRight)
 {
+	const bool bWasVisible = bCurrentlyVisible;
 	bCurrentlyVisible = bVisible;
 	auto* Ctrl = static_cast<ICoreWebView2Controller*>(ControllerPtr);
-	if (!Ctrl)
-	{
-		return;
-	}
 
 	if (!bVisible)
 	{
-		Ctrl->put_IsVisible(0);
+		if (Ctrl)
+		{
+			Ctrl->put_IsVisible(0);
+		}
+		if (bUsePopupHost && PopupHostHwnd && IsWindow(static_cast<HWND>(PopupHostHwnd)))
+		{
+			ShowWindow(static_cast<HWND>(PopupHostHwnd), SW_HIDE);
+		}
 		return;
 	}
 
 	HWND Hwnd = static_cast<HWND>(ParentHwnd);
 	if (!Hwnd || !IsWindow(Hwnd))
 	{
-		Ctrl->put_IsVisible(0);
+		if (Ctrl)
+		{
+			Ctrl->put_IsVisible(0);
+		}
 		return;
 	}
 
-	POINT TopLeft{ FMath::RoundToInt(ScreenTopLeft.X), FMath::RoundToInt(ScreenTopLeft.Y) };
-	POINT BottomRight{ FMath::RoundToInt(ScreenBottomRight.X), FMath::RoundToInt(ScreenBottomRight.Y) };
-	ScreenToClient(Hwnd, &TopLeft);
-	ScreenToClient(Hwnd, &BottomRight);
+	FIntRect NextRect;
+	if (bUsePopupHost)
+	{
+		NextRect = FIntRect(
+			FMath::RoundToInt(ScreenTopLeft.X),
+			FMath::RoundToInt(ScreenTopLeft.Y),
+			FMath::RoundToInt(ScreenBottomRight.X),
+			FMath::RoundToInt(ScreenBottomRight.Y)
+		);
+	}
+	else
+	{
+		POINT TopLeft{ FMath::RoundToInt(ScreenTopLeft.X), FMath::RoundToInt(ScreenTopLeft.Y) };
+		POINT BottomRight{ FMath::RoundToInt(ScreenBottomRight.X), FMath::RoundToInt(ScreenBottomRight.Y) };
+		ScreenToClient(Hwnd, &TopLeft);
+		ScreenToClient(Hwnd, &BottomRight);
+		NextRect = FIntRect(TopLeft.x, TopLeft.y, BottomRight.x, BottomRight.y);
+	}
 
-	const FIntRect NextRect(TopLeft.x, TopLeft.y, BottomRight.x, BottomRight.y);
 	if (NextRect.Width() <= 4 || NextRect.Height() <= 4)
 	{
-		Ctrl->put_IsVisible(0);
+		if (Ctrl)
+		{
+			Ctrl->put_IsVisible(0);
+		}
+		if (bUsePopupHost && PopupHostHwnd && IsWindow(static_cast<HWND>(PopupHostHwnd)))
+		{
+			ShowWindow(static_cast<HWND>(PopupHostHwnd), SW_HIDE);
+		}
 		return;
 	}
 
-	if (NextRect != LastClientBounds)
+	const bool bChanged = (NextRect != LastClientBounds) || !bWasVisible;
+	LastClientBounds = NextRect;
+
+	if (!bLoggedBoundsOnce)
 	{
-		LastClientBounds = NextRect;
-		RECT R{ NextRect.Min.X, NextRect.Min.Y, NextRect.Max.X, NextRect.Max.Y };
-		Ctrl->put_Bounds(R);
+		bLoggedBoundsOnce = true;
+		RECT ParentWinRect{};
+		GetWindowRect(Hwnd, &ParentWinRect);
+		UE_LOG(
+			LogSatisfactoryForge,
+			Log,
+			TEXT("WebView2 layout (%s): screen=(%.0f,%.0f)-(%.0f,%.0f) target=(%d,%d %dx%d) parentWin=(%ld,%ld)-(%ld,%ld)"),
+			bUsePopupHost ? TEXT("WS_POPUP") : TEXT("WS_CHILD"),
+			ScreenTopLeft.X, ScreenTopLeft.Y, ScreenBottomRight.X, ScreenBottomRight.Y,
+			NextRect.Min.X, NextRect.Min.Y, NextRect.Width(), NextRect.Height(),
+			ParentWinRect.left, ParentWinRect.top, ParentWinRect.right, ParentWinRect.bottom
+		);
 	}
-	Ctrl->put_IsVisible(1);
+
+	if (!Ctrl)
+	{
+		return;
+	}
+
+	if (bUsePopupHost && PopupHostHwnd && IsWindow(static_cast<HWND>(PopupHostHwnd)))
+	{
+		HWND Popup = static_cast<HWND>(PopupHostHwnd);
+		if (bChanged || !IsWindowVisible(Popup))
+		{
+			SetWindowPos(
+				Popup,
+				HWND_TOP,
+				NextRect.Min.X,
+				NextRect.Min.Y,
+				NextRect.Width(),
+				NextRect.Height(),
+				SWP_NOACTIVATE | SWP_SHOWWINDOW
+			);
+			RECT ClientR{ 0, 0, NextRect.Width(), NextRect.Height() };
+			Ctrl->put_Bounds(ClientR);
+		}
+		Ctrl->put_IsVisible(1);
+	}
+	else
+	{
+		if (bChanged)
+		{
+			RECT R{ NextRect.Min.X, NextRect.Min.Y, NextRect.Max.X, NextRect.Max.Y };
+			Ctrl->put_Bounds(R);
+		}
+		Ctrl->put_IsVisible(1);
+	}
 }
 
 void FForgeWebViewHost::Hide()
 {
+	const bool bWasVisible = bCurrentlyVisible;
 	bCurrentlyVisible = false;
 	if (auto* Ctrl = static_cast<ICoreWebView2Controller*>(ControllerPtr))
 	{
 		Ctrl->put_IsVisible(0);
+	}
+	if (bUsePopupHost && PopupHostHwnd && IsWindow(static_cast<HWND>(PopupHostHwnd)))
+	{
+		ShowWindow(static_cast<HWND>(PopupHostHwnd), SW_HIDE);
+		if (bWasVisible && ParentHwnd && IsWindow(static_cast<HWND>(ParentHwnd)))
+		{
+			SetForegroundWindow(static_cast<HWND>(ParentHwnd));
+		}
 	}
 }
 
@@ -428,6 +595,13 @@ void FForgeWebViewHost::Shutdown()
 		Env->Release();
 		EnvironmentPtr = nullptr;
 	}
+	if (PopupHostHwnd && IsWindow(static_cast<HWND>(PopupHostHwnd)))
+	{
+		DestroyWindow(static_cast<HWND>(PopupHostHwnd));
+	}
+	PopupHostHwnd = nullptr;
+	bUsePopupHost = false;
+	bLoggedBoundsOnce = false;
 	if (LoaderDllHandle)
 	{
 		FPlatformProcess::FreeDllHandle(LoaderDllHandle);
