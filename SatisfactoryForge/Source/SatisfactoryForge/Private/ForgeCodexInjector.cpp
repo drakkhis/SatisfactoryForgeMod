@@ -5,87 +5,84 @@
 #include "ForgeWebViewHost.h"
 #include "SatisfactoryForgeModule.h"
 
+#if !UE_SERVER
+
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "HAL/PlatformApplicationMisc.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Styling/CoreStyle.h"
+#include "UI/FGInteractWidget.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SConstraintCanvas.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
 
-#if !UE_SERVER
-
-#include "Blueprint/WidgetTree.h"
-#include "Components/CanvasPanel.h"
-#include "Components/CanvasPanelSlot.h"
-#include "Components/Overlay.h"
-#include "Components/OverlaySlot.h"
-#include "Components/PanelWidget.h"
-#include "HAL/PlatformApplicationMisc.h"
-#include "HAL/PlatformProcess.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
-#include "UI/FGInteractWidget.h"
-
-#endif
-
-class SForgeCodexOverlay : public SCompoundWidget
+class SForgeCodexViewportOverlay : public SCompoundWidget
 {
 public:
-	SLATE_BEGIN_ARGS(SForgeCodexOverlay) {}
-		SLATE_EVENT(FSimpleDelegate, OnToggleForge)
+	SLATE_BEGIN_ARGS(SForgeCodexViewportOverlay) {}
+		SLATE_ARGUMENT(TWeakObjectPtr<UFGInteractWidget>, CodexWidget)
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs)
 	{
-		OnToggleForge = InArgs._OnToggleForge;
-
+		CodexWidget = InArgs._CodexWidget;
 		const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush(TEXT("GenericWhiteBox"));
+
+		SetVisibility(EVisibility::SelfHitTestInvisible);
 
 		ChildSlot
 		[
-			SNew(SOverlay)
+			SNew(SConstraintCanvas)
+			.Visibility(EVisibility::SelfHitTestInvisible)
 
-			// 1. Header Tab Toggle Pill (sits cleanly in the Codex top bar next to Inbox / Recipes)
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Right)
-			.VAlign(VAlign_Top)
-			.Padding(FMargin(0.f, 18.f, 76.f, 0.f))
+			// 1. Header Tab Button positioned inside the Codex top bar (left of the [X] close button)
+			+ SConstraintCanvas::Slot()
+			.Anchors(FAnchors(0.f, 0.f, 0.f, 0.f))
+			.AutoSize(true)
+			.Offset(TAttribute<FMargin>::CreateRaw(this, &SForgeCodexViewportOverlay::GetButtonOffset))
 			[
 				SNew(SButton)
+				.Visibility(this, &SForgeCodexViewportOverlay::GetButtonVisibility)
 				.ButtonStyle(FCoreStyle::Get(), "NoBorder")
 				.ContentPadding(FMargin(0.f))
-				.OnClicked(this, &SForgeCodexOverlay::HandleToggleClicked)
+				.OnClicked(this, &SForgeCodexViewportOverlay::HandleToggleClicked)
 				[
 					SNew(SBorder)
 					.BorderImage(WhiteBrush)
-					.BorderBackgroundColor(this, &SForgeCodexOverlay::GetTabButtonColor)
-					.Padding(FMargin(14.f, 7.f))
+					.BorderBackgroundColor(this, &SForgeCodexViewportOverlay::GetTabButtonColor)
+					.Padding(FMargin(14.f, 8.f))
 					[
 						SNew(STextBlock)
-						.Text(this, &SForgeCodexOverlay::GetTabButtonLabel)
+						.Text(this, &SForgeCodexViewportOverlay::GetTabButtonLabel)
 						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
 						.ColorAndOpacity(FLinearColor::White)
 					]
 				]
 			]
 
-			// 2. Full Codex Body Forge Panel (visible only when the Factory Forge tab is active)
-			+ SOverlay::Slot()
-			.HAlign(HAlign_Fill)
-			.VAlign(VAlign_Fill)
-			.Padding(FMargin(28.f, 64.f, 28.f, 24.f))
+			// 2. Full Codex Body Forge Panel (sits below the Codex top header bar when open)
+			+ SConstraintCanvas::Slot()
+			.Anchors(FAnchors(0.f, 0.f, 0.f, 0.f))
+			.AutoSize(false)
+			.Offset(TAttribute<FMargin>::CreateRaw(this, &SForgeCodexViewportOverlay::GetPanelOffset))
 			[
 				SNew(SBorder)
-				.Visibility(this, &SForgeCodexOverlay::GetPanelVisibility)
+				.Visibility(this, &SForgeCodexViewportOverlay::GetPanelVisibility)
 				.BorderImage(WhiteBrush)
-				.BorderBackgroundColor(FLinearColor(0.055f, 0.071f, 0.098f, 0.98f))
+				.BorderBackgroundColor(FLinearColor(0.055f, 0.071f, 0.098f, 0.99f))
 				.Padding(FMargin(0.f))
 				[
 					SNew(SVerticalBox)
 
-					// Compact 34px native Slate utility bar above WebView2
+					// Slim native Slate toolbar above WebView2
 					+ SVerticalBox::Slot()
 					.AutoHeight()
 					[
@@ -114,7 +111,7 @@ public:
 							.Padding(FMargin(6.f, 0.f, 0.f, 0.f))
 							[
 								SNew(SButton)
-								.OnClicked(this, &SForgeCodexOverlay::HandleRefreshClicked)
+								.OnClicked(this, &SForgeCodexViewportOverlay::HandleRefreshClicked)
 								[
 									SNew(STextBlock)
 									.Text(FText::FromString(TEXT("Refresh Live Save")))
@@ -126,7 +123,7 @@ public:
 							.Padding(FMargin(6.f, 0.f, 0.f, 0.f))
 							[
 								SNew(SButton)
-								.OnClicked(this, &SForgeCodexOverlay::HandleOpenBrowserClicked)
+								.OnClicked(this, &SForgeCodexViewportOverlay::HandleOpenBrowserClicked)
 								[
 									SNew(STextBlock)
 									.Text(FText::FromString(TEXT("Pop Out (Browser)")))
@@ -136,7 +133,7 @@ public:
 						]
 					]
 
-					// WebView2 viewport slot (or fallback card when WebView2 runtime is unavailable)
+					// WebView2 viewport slot (or graceful fallback card when WebView2 Runtime is absent)
 					+ SVerticalBox::Slot()
 					.FillHeight(1.0f)
 					[
@@ -147,7 +144,7 @@ public:
 							SNew(SBox)
 							.HAlign(HAlign_Center)
 							.VAlign(VAlign_Center)
-							.Visibility(this, &SForgeCodexOverlay::GetFallbackVisibility)
+							.Visibility(this, &SForgeCodexViewportOverlay::GetFallbackVisibility)
 							[
 								SNew(SBorder)
 								.BorderImage(WhiteBrush)
@@ -160,7 +157,7 @@ public:
 									.Padding(FMargin(0.f, 0.f, 0.f, 8.f))
 									[
 										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("Satisfactory Forge — Embedded View")))
+										.Text(FText::FromString(TEXT("Satisfactory Forge — Live Save Bridge Active")))
 										.Font(FCoreStyle::GetDefaultFontStyle("Bold", 14))
 										.ColorAndOpacity(FLinearColor::White)
 									]
@@ -169,9 +166,9 @@ public:
 									.Padding(FMargin(0.f, 0.f, 0.f, 14.f))
 									[
 										SNew(STextBlock)
-										.Text(this, &SForgeCodexOverlay::GetStatusText)
+										.Text(this, &SForgeCodexViewportOverlay::GetStatusText)
 										.AutoWrapText(true)
-										.WrapTextAt(460.f)
+										.WrapTextAt(480.f)
 										.Font(FCoreStyle::GetDefaultFontStyle("Regular", 10))
 										.ColorAndOpacity(FLinearColor(0.75f, 0.80f, 0.88f, 1.0f))
 									]
@@ -184,7 +181,7 @@ public:
 										.Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 										[
 											SNew(SButton)
-											.OnClicked(this, &SForgeCodexOverlay::HandleOpenBrowserClicked)
+											.OnClicked(this, &SForgeCodexViewportOverlay::HandleOpenBrowserClicked)
 											[
 												SNew(STextBlock)
 												.Text(FText::FromString(TEXT("Open in Browser (Live Synced)")))
@@ -195,7 +192,7 @@ public:
 										.AutoWidth()
 										[
 											SNew(SButton)
-											.OnClicked(this, &SForgeCodexOverlay::HandleCopyUrlClicked)
+											.OnClicked(this, &SForgeCodexViewportOverlay::HandleCopyUrlClicked)
 											[
 												SNew(STextBlock)
 												.Text(FText::FromString(TEXT("Copy Local URL")))
@@ -210,6 +207,11 @@ public:
 				]
 			]
 		];
+	}
+
+	void SetCodexWidget(UFGInteractWidget* InCodex)
+	{
+		CodexWidget = InCodex;
 	}
 
 	void SetOpen(bool bInOpen)
@@ -233,9 +235,53 @@ public:
 		}
 	}
 
+	bool IsOpen() const { return bIsOpen; }
+
 	virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override
 	{
 		SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+
+		UFGInteractWidget* Codex = CodexWidget.Get();
+		const bool bVisible = IsValid(Codex) &&
+			Codex->IsInViewport() &&
+			Codex->GetVisibility() != ESlateVisibility::Collapsed &&
+			Codex->GetVisibility() != ESlateVisibility::Hidden;
+
+		bCodexVisible = bVisible;
+		if (!bCodexVisible)
+		{
+			if (bIsOpen)
+			{
+				bIsOpen = false;
+			}
+			FForgeWebViewHost::Get().Hide();
+			return;
+		}
+
+		// Map the live Codex widget geometry into our overlay's local Slate space
+		const FGeometry CodexGeo = Codex->GetCachedGeometry();
+		const FVector2D CodexAbsSize = CodexGeo.GetAbsoluteSize();
+		const FVector2D MyLocalSize = AllottedGeometry.GetLocalSize();
+
+		if (CodexAbsSize.X > 100.f && CodexAbsSize.Y > 100.f)
+		{
+			const FVector2D LocalTopLeft = AllottedGeometry.AbsoluteToLocal(CodexGeo.GetAbsolutePosition());
+			const FVector2D LocalBottomRight = AllottedGeometry.AbsoluteToLocal(
+				CodexGeo.GetAbsolutePosition() + CodexAbsSize
+			);
+			const FVector2D LocalSize = LocalBottomRight - LocalTopLeft;
+			if (LocalSize.X > 100.f && LocalSize.Y > 100.f)
+			{
+				CodexLocalPos = LocalTopLeft;
+				CodexLocalSize = LocalSize;
+			}
+		}
+		else if (MyLocalSize.X > 200.f && MyLocalSize.Y > 200.f)
+		{
+			// Sensible fallback rect matching Satisfactory's centered Codex window (~74% width, 84% height)
+			CodexLocalSize = FVector2D(MyLocalSize.X * 0.74f, MyLocalSize.Y * 0.84f);
+			CodexLocalPos = (MyLocalSize - CodexLocalSize) * 0.5f;
+		}
 
 		if (bIsOpen && ViewportBox.IsValid())
 		{
@@ -253,9 +299,67 @@ public:
 	}
 
 private:
+	FMargin GetButtonOffset() const
+	{
+		// Place cleanly inside the Codex dark header bar, just to the left of the [X] close button
+		const float BtnWidth = 175.f;
+		const float X = FMath::Max(16.f, CodexLocalPos.X + CodexLocalSize.X - BtnWidth - 102.f);
+		const float Y = FMath::Max(8.f, CodexLocalPos.Y + 4.f);
+		return FMargin(X, Y, 0.f, 0.f);
+	}
+
+	FMargin GetPanelOffset() const
+	{
+		const float HeaderHeight = 42.f;
+		const float X = CodexLocalPos.X;
+		const float Y = CodexLocalPos.Y + HeaderHeight;
+		const float W = FMath::Max(320.f, CodexLocalSize.X);
+		const float H = FMath::Max(240.f, CodexLocalSize.Y - HeaderHeight);
+		return FMargin(X, Y, W, H);
+	}
+
+	EVisibility GetButtonVisibility() const
+	{
+		return bCodexVisible ? EVisibility::Visible : EVisibility::Collapsed;
+	}
+
+	EVisibility GetPanelVisibility() const
+	{
+		return (bCodexVisible && bIsOpen) ? EVisibility::Visible : EVisibility::Collapsed;
+	}
+
+	EVisibility GetFallbackVisibility() const
+	{
+		return (bCodexVisible && bIsOpen && FForgeWebViewHost::Get().GetStatus() != EForgeWebViewStatus::Ready)
+			? EVisibility::Visible
+			: EVisibility::Collapsed;
+	}
+
+	FSlateColor GetTabButtonColor() const
+	{
+		return bIsOpen
+			? FSlateColor(FLinearColor(0.92f, 0.42f, 0.08f, 1.0f))
+			: FSlateColor(FLinearColor(0.24f, 0.27f, 0.32f, 0.96f));
+	}
+
+	FText GetTabButtonLabel() const
+	{
+		return bIsOpen
+			? FText::FromString(TEXT("← Back to Codex"))
+			: FText::FromString(TEXT("⚙ Factory Forge"));
+	}
+
+	FText GetStatusText() const
+	{
+		const FString& Detail = FForgeWebViewHost::Get().GetStatusDetail();
+		return Detail.IsEmpty()
+			? FText::FromString(TEXT("Initializing local live-save bridge…"))
+			: FText::FromString(Detail);
+	}
+
 	FReply HandleToggleClicked()
 	{
-		OnToggleForge.ExecuteIfBound();
+		SetOpen(!bIsOpen);
 		return FReply::Handled();
 	}
 
@@ -273,83 +377,21 @@ private:
 
 	FReply HandleCopyUrlClicked()
 	{
-#if !UE_SERVER
 		const FString Url = FForgeLocalServer::Get().GetAppUrl();
 		if (!Url.IsEmpty())
 		{
 			FPlatformApplicationMisc::ClipboardCopy(*Url);
 		}
-#endif
 		return FReply::Handled();
 	}
 
-	FSlateColor GetTabButtonColor() const
-	{
-		return bIsOpen
-			? FSlateColor(FLinearColor(0.85f, 0.36f, 0.05f, 1.0f))
-			: FSlateColor(FLinearColor(0.14f, 0.17f, 0.23f, 0.95f));
-	}
-
-	FText GetTabButtonLabel() const
-	{
-		return bIsOpen
-			? FText::FromString(TEXT("← BACK TO CODEX"))
-			: FText::FromString(TEXT("FACTORY FORGE"));
-	}
-
-	EVisibility GetPanelVisibility() const
-	{
-		return bIsOpen ? EVisibility::Visible : EVisibility::Collapsed;
-	}
-
-	EVisibility GetFallbackVisibility() const
-	{
-		return (bIsOpen && FForgeWebViewHost::Get().GetStatus() != EForgeWebViewStatus::Ready)
-			? EVisibility::Visible
-			: EVisibility::Collapsed;
-	}
-
-	FText GetStatusText() const
-	{
-		const FString& Detail = FForgeWebViewHost::Get().GetStatusDetail();
-		return Detail.IsEmpty()
-			? FText::FromString(TEXT("Initializing local live-save bridge…"))
-			: FText::FromString(Detail);
-	}
-
-	bool bIsOpen = false;
-	FSimpleDelegate OnToggleForge;
+	TWeakObjectPtr<UFGInteractWidget> CodexWidget;
 	TSharedPtr<SBox> ViewportBox;
+	bool bCodexVisible = false;
+	bool bIsOpen = false;
+	FVector2D CodexLocalPos = FVector2D(220.f, 60.f);
+	FVector2D CodexLocalSize = FVector2D(1400.f, 860.f);
 };
-
-TSharedRef<SWidget> UForgeCodexHostWidget::RebuildWidget()
-{
-	MySlateWidget = SNew(SForgeCodexOverlay)
-		.OnToggleForge(FSimpleDelegate::CreateWeakLambda(this, [this]()
-		{
-			SetForgeTabOpen(!bForgeTabOpen);
-		}));
-	MySlateWidget->SetOpen(bForgeTabOpen);
-	return MySlateWidget.ToSharedRef();
-}
-
-void UForgeCodexHostWidget::SetForgeTabOpen(bool bInOpen)
-{
-	bForgeTabOpen = bInOpen;
-	if (MySlateWidget.IsValid())
-	{
-		MySlateWidget->SetOpen(bForgeTabOpen);
-	}
-}
-
-void UForgeCodexHostWidget::ReleaseSlateResources(bool bReleaseChildren)
-{
-	Super::ReleaseSlateResources(bReleaseChildren);
-	FForgeWebViewHost::Get().Hide();
-	MySlateWidget.Reset();
-}
-
-#if !UE_SERVER
 
 FForgeCodexInjector& FForgeCodexInjector::Get()
 {
@@ -431,7 +473,7 @@ void FForgeCodexInjector::Install()
 	));
 
 	bInstalled = true;
-	UE_LOG(LogSatisfactoryForge, Log, TEXT("ForgeCodexInjector installed (UFGInteractWidget hooks + console commands)."));
+	UE_LOG(LogSatisfactoryForge, Log, TEXT("ForgeCodexInjector installed (GameViewport Codex overlay + console commands)."));
 }
 
 void FForgeCodexInjector::Uninstall()
@@ -440,6 +482,8 @@ void FForgeCodexInjector::Uninstall()
 	{
 		return;
 	}
+
+	DetachViewportOverlay();
 
 	for (IConsoleObject* Cmd : ConsoleCommands)
 	{
@@ -461,7 +505,6 @@ void FForgeCodexInjector::Uninstall()
 		ConstructHookHandle.Reset();
 	}
 
-	ActiveHostWidget.Reset();
 	ActiveCodexWidget.Reset();
 
 	FForgeWebViewHost::Get().Shutdown();
@@ -469,6 +512,41 @@ void FForgeCodexInjector::Uninstall()
 	FForgeProfileExporter::Get().ResetCache();
 
 	bInstalled = false;
+}
+
+void FForgeCodexInjector::AttachViewportOverlay(UFGInteractWidget* CodexWidget)
+{
+	if (!GEngine || !GEngine->GameViewport)
+	{
+		return;
+	}
+
+	if (ViewportOverlay.IsValid())
+	{
+		ViewportOverlay->SetCodexWidget(CodexWidget);
+		ViewportOverlay->SetOpen(false);
+		return;
+	}
+
+	ViewportOverlay = SNew(SForgeCodexViewportOverlay)
+		.CodexWidget(CodexWidget);
+	ViewportWrapper = ViewportOverlay;
+	GEngine->GameViewport->AddViewportWidgetContent(ViewportWrapper.ToSharedRef(), 150);
+	UE_LOG(LogSatisfactoryForge, Log, TEXT("Attached Factory Forge overlay to GameViewport for Codex."));
+}
+
+void FForgeCodexInjector::DetachViewportOverlay()
+{
+	if (ViewportOverlay.IsValid())
+	{
+		ViewportOverlay->SetOpen(false);
+	}
+	if (ViewportWrapper.IsValid() && GEngine && GEngine->GameViewport)
+	{
+		GEngine->GameViewport->RemoveViewportWidgetContent(ViewportWrapper.ToSharedRef());
+	}
+	ViewportWrapper.Reset();
+	ViewportOverlay.Reset();
 }
 
 void FForgeCodexInjector::OnInteractWidgetConstructed(UFGInteractWidget* Widget)
@@ -482,73 +560,37 @@ void FForgeCodexInjector::OnInteractWidgetConstructed(UFGInteractWidget* Widget)
 	{
 		return;
 	}
-	if (!Widget->WidgetTree)
-	{
-		return;
-	}
 
 	ActiveCodexWidget = Widget;
-
-	// Avoid duplicate injection if the Codex widget is cached and re-constructed
-	if (UForgeCodexHostWidget* Existing = Cast<UForgeCodexHostWidget>(Widget->WidgetTree->FindWidget(TEXT("SatisfactoryForgeHost"))))
-	{
-		ActiveHostWidget = Existing;
-		Existing->SetForgeTabOpen(false);
-		return;
-	}
-
-	UPanelWidget* RootPanel = Cast<UPanelWidget>(Widget->WidgetTree->RootWidget);
-	if (!RootPanel)
-	{
-		UE_LOG(LogSatisfactoryForge, Warning, TEXT("Widget_Codex_Container root is not a UPanelWidget; skipping tab injection."));
-		return;
-	}
-
-	UForgeCodexHostWidget* HostWidget = Widget->WidgetTree->ConstructWidget<UForgeCodexHostWidget>(
-		UForgeCodexHostWidget::StaticClass(),
-		TEXT("SatisfactoryForgeHost")
-	);
-	if (!HostWidget)
-	{
-		return;
-	}
-
-	UPanelSlot* AddedSlot = RootPanel->AddChild(HostWidget);
-	if (UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(AddedSlot))
-	{
-		CanvasSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
-		CanvasSlot->SetOffsets(FMargin(0.f));
-		CanvasSlot->SetZOrder(50);
-	}
-	else if (UOverlaySlot* OverlaySlot = Cast<UOverlaySlot>(AddedSlot))
-	{
-		OverlaySlot->SetHorizontalAlignment(HAlign_Fill);
-		OverlaySlot->SetVerticalAlignment(VAlign_Fill);
-	}
-
-	ActiveHostWidget = HostWidget;
-	UE_LOG(LogSatisfactoryForge, Log, TEXT("Injected Factory Forge tab into %s."), *ClassName);
+	AttachViewportOverlay(Widget);
 }
 
 void FForgeCodexInjector::OnInteractWidgetDestructed(UFGInteractWidget* Widget)
 {
 	if (Widget && ActiveCodexWidget.Get() == Widget)
 	{
-		if (UForgeCodexHostWidget* Host = ActiveHostWidget.Get())
+		if (ViewportOverlay.IsValid())
 		{
-			Host->SetForgeTabOpen(false);
+			ViewportOverlay->SetOpen(false);
 		}
 		FForgeWebViewHost::Get().Hide();
-		ActiveHostWidget.Reset();
 		ActiveCodexWidget.Reset();
+	}
+}
+
+void FForgeCodexInjector::ToggleForgeTab()
+{
+	if (ViewportOverlay.IsValid())
+	{
+		ViewportOverlay->SetOpen(!ViewportOverlay->IsOpen());
 	}
 }
 
 void FForgeCodexInjector::CloseActiveCodex()
 {
-	if (UForgeCodexHostWidget* Host = ActiveHostWidget.Get())
+	if (ViewportOverlay.IsValid())
 	{
-		Host->SetForgeTabOpen(false);
+		ViewportOverlay->SetOpen(false);
 	}
 	FForgeWebViewHost::Get().Hide();
 	if (UFGInteractWidget* Codex = ActiveCodexWidget.Get())
@@ -581,7 +623,10 @@ void FForgeCodexInjector::Install() {}
 void FForgeCodexInjector::Uninstall() {}
 void FForgeCodexInjector::CloseActiveCodex() {}
 void FForgeCodexInjector::OpenForgeInExternalBrowser() {}
+void FForgeCodexInjector::ToggleForgeTab() {}
 void FForgeCodexInjector::OnInteractWidgetConstructed(UFGInteractWidget*) {}
 void FForgeCodexInjector::OnInteractWidgetDestructed(UFGInteractWidget*) {}
+void FForgeCodexInjector::AttachViewportOverlay(UFGInteractWidget*) {}
+void FForgeCodexInjector::DetachViewportOverlay() {}
 
 #endif

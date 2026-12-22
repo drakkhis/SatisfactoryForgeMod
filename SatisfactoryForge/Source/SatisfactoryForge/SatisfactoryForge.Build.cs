@@ -47,6 +47,13 @@ public class SatisfactoryForge : ModuleRules
 				}
 			}
 
+			// Stage mod icon for SML Mods menu
+			string ModIcon = Path.Combine(PluginDirectory, "Resources", "Icon128.png");
+			if (File.Exists(ModIcon))
+			{
+				RuntimeDependencies.Add(ModIcon, StagedFileType.NonUFS);
+			}
+
 			// Stage bundled offline Satisfactory Forge web app (Resources/WebApp/**) as NonUFS files
 			string WebAppDir = Path.Combine(PluginDirectory, "Resources", "WebApp");
 			if (Directory.Exists(WebAppDir))
