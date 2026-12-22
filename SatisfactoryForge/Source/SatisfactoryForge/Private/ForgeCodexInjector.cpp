@@ -51,6 +51,7 @@ public:
 			// 1. Header Tab Button positioned inside the Codex top bar (left of the [X] close button)
 			+ SConstraintCanvas::Slot()
 			.Anchors(FAnchors(0.f, 0.f, 0.f, 0.f))
+			.Alignment(FVector2D(0.f, 0.f))
 			.AutoSize(true)
 			.Offset(TAttribute<FMargin>::CreateRaw(this, &SForgeCodexViewportOverlay::GetButtonOffset))
 			[
@@ -76,6 +77,7 @@ public:
 			// 2. Full Codex Body Forge Panel (sits below the Codex top header bar when open)
 			+ SConstraintCanvas::Slot()
 			.Anchors(FAnchors(0.f, 0.f, 0.f, 0.f))
+			.Alignment(FVector2D(0.f, 0.f))
 			.AutoSize(false)
 			.Offset(TAttribute<FMargin>::CreateRaw(this, &SForgeCodexViewportOverlay::GetPanelOffset))
 			[
@@ -373,15 +375,15 @@ private:
 	FMargin GetButtonOffset() const
 	{
 		// Place cleanly inside the Codex dark header bar, just to the left of the [X] close button
-		const float BtnWidth = 175.f;
-		const float X = FMath::Max(16.f, CodexLocalPos.X + CodexLocalSize.X - BtnWidth - 102.f);
+		const float BtnWidth = 170.f;
+		const float X = FMath::Max(16.f, CodexLocalPos.X + CodexLocalSize.X - BtnWidth - 110.f);
 		const float Y = FMath::Max(8.f, CodexLocalPos.Y + 4.f);
 		return FMargin(X, Y, 0.f, 0.f);
 	}
 
 	FMargin GetPanelOffset() const
 	{
-		const float HeaderHeight = 42.f;
+		const float HeaderHeight = 46.f;
 		const float X = CodexLocalPos.X;
 		const float Y = CodexLocalPos.Y + HeaderHeight;
 		const float W = FMath::Max(320.f, CodexLocalSize.X);
