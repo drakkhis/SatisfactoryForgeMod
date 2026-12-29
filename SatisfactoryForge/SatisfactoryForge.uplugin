@@ -1,8 +1,8 @@
 {
 	"FileVersion": 3,
-	"Version": 2,
-	"VersionName": "0.1.1",
-	"SemVersion": "0.1.1",
+	"Version": 3,
+	"VersionName": "0.1.2",
+	"SemVersion": "0.1.2",
 	"GameVersion": ">=520140",
 	"FriendlyName": "Satisfactory Forge",
 	"Description": "In-game Codex Factory Planner, HiGHS Flow Simulator, Auto-Expand Wizard, and Schematic Layout Planner with live modpack & To-Do List integration (Client-Only).",

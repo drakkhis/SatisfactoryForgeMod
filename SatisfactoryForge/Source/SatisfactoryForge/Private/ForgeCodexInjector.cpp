@@ -1,12 +1,11 @@
 #include "ForgeCodexInjector.h"
 
+#if !UE_SERVER
+
 #include "ForgeLocalServer.h"
 #include "ForgeProfileExporter.h"
 #include "ForgeWebViewHost.h"
 #include "SatisfactoryForgeModule.h"
-
-#if !UE_SERVER
-
 #include "Blueprint/WidgetTree.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"

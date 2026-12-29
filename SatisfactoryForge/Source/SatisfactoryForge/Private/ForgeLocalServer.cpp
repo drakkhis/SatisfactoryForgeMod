@@ -1,11 +1,10 @@
 #include "ForgeLocalServer.h"
 
+#if !UE_SERVER
+
 #include "ForgeCore.h"
 #include "ForgeProfileExporter.h"
 #include "SatisfactoryForgeModule.h"
-
-#if !UE_SERVER
-
 #include "Dom/JsonObject.h"
 #include "ForgeCodexInjector.h"
 #include "HttpPath.h"
